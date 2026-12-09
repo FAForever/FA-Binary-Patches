@@ -1,0 +1,31 @@
+# Moho::CNetUDPConnector::SendData
+# Fix an infinite loop that freezes the game or lobby at 100% of one core while
+# holding the connector lock.
+#
+# After CNetUDPConnection::SendData returns, the loop retried the same connection
+# while min(ebx, result) == 0, where ebx is the shortest wait across the
+# connections handled so far. A backlog only 1 or 2 bytes over net_MaxBacklog
+# gives a wait of (backlog - net_MaxBacklog) * 1000 / net_MaxSendRate == 0 ms, so
+# once ebx == 0 every later connection was retried until it sent something. A
+# pending, errored, or destroyed connection returns -1 and never sends.
+#
+# Retry only when the connection's own result is 0 (it has more to send now).
+# ebx is still updated with the minimum at 0x0048AFE8.
+#
+# The rest of the result handling is unchanged; its final "test eax, eax / jz"
+# retry is removed and the sequence moved 4 bytes later to make room for the
+# result check, 22 bytes in total (0x0048AFC3 to 0x0048AFD8)
+
+0x0048AFC3:
+    test    eax, eax            # result == 0: retry this connection
+    .byte   0x74, 0x99          # jz short 0x0048AF60. Written as bytes since the assembler would pick the 6 byte near form.
+    cmp     eax, 0xFFFFFFFF
+    jz      1f                  # result == -1: use ebx
+    cmp     ebx, 0xFFFFFFFF
+    jz      2f                  # ebx == -1: use result
+    cmp     ebx, eax
+    jnb     2f                  # ebx >= result: use result
+1:
+    mov     eax, ebx
+2:
+    .byte   0xEB, 0x0F          # jmp short 0x0048AFE8
