@@ -70,6 +70,10 @@ These don't matter except for other assembly patches
 
 ## Bugs
 
+- Fix the game or lobby freezing at 100% of one core when sending network data. `CNetUDPConnector::SendData` retried the same connection while the shortest send wait across connections was 0 ms, which a backlog only slightly over `net_MaxBacklog` rounds to, so a connection that never sends (pending, errored, or destroyed) made it spin forever while holding the connector lock. It now retries only when that connection's own result is 0.
+
+  - hooks/UDPConnectorSendDataZeroTimeout.hook
+
 - Fix repairing a damaged shield unit regenerating its shield while the shield is off
 
   - hooks/ShieldRepairRegenFix.hook
