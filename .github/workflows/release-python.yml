@@ -57,6 +57,17 @@ jobs:
       - name: Add mingw32 to path
         run: echo C:/ProgramData/mingw64/mingw32/bin/ >> $env:GITHUB_PATH
 
+      # The image's standalone LLVM 20 is older than the Clang 22 that the
+      # MSVC 14.52 STL of Visual Studio 2026 requires, so put the Clang that
+      # ships with Visual Studio first on the path. Go back to the image's
+      # clang++ once actions/runner-images#15367 is fixed.
+      - name: Use the Clang of Visual Studio
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath
+          $llvm = Join-Path $vs "VC/Tools/Llvm/x64/bin"
+          if (-not (Test-Path (Join-Path $llvm "clang++.exe"))) { throw "clang++.exe not found in $llvm" }
+          echo $llvm >> $env:GITHUB_PATH
+
       - name: Install python requirements
         run: |
           git clone https://github.com/FAForever/fa-python-binary-patcher.git
@@ -71,6 +82,30 @@ jobs:
           echo '#define gitsha "${{ github.sha }}"' > workflow.cpp
           mkdir build
           python ./fa-python-binary-patcher/main.py "$(pwd)" clang++ ld g++
+
+      # Record the tools that built this executable, so builds from different
+      # runner images can be reproduced and compared
+      - name: Record build tools
+        if: always()
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property catalog_productDisplayVersion
+          @(
+            "Commit: ${{ github.sha }}"
+            "Runner image: $env:ImageOS $env:ImageVersion"
+            "Visual Studio: $vs"
+            "Patcher: $(git -C fa-python-binary-patcher rev-parse HEAD)"
+            "Base executable SHA256: $((Get-FileHash ForgedAlliance_base.exe).Hash)"
+            ""
+            "clang++: $((Get-Command clang++).Source)"
+            (clang++ --version)
+            ""
+            "g++: $((Get-Command g++).Source)"
+            (g++ --version | Select-Object -First 1)
+            ""
+            "ld: $((Get-Command ld).Source)"
+            (ld --version | Select-Object -First 1)
+          ) | Out-File -Encoding utf8 BUILDINFO.txt
+          Get-Content BUILDINFO.txt
 
       # Upload the patched binary to the FAForever server
       - name: Upload to server
@@ -89,3 +124,4 @@ jobs:
           tag: ${{ github.event.inputs.modName }}_${{ github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
           generateReleaseNotes: true
+          artifacts: "BUILDINFO.txt,build/sectmap.txt"
